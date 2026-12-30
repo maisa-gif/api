@@ -25,7 +25,7 @@ Esta pasta também é o editor de vídeo da pessoa. Siga esta seção quando o p
 2. Rode `python3 _tecnico/ferramentas/editar.py analisar originais/VIDEO.mp4`. Ele transcreve, mede as pausas e grava `_tecnico/projetos/VIDEO/cortes.json`.
 3. Revise o plano antes de mostrar. A ferramenta só acha repetições em trechos vizinhos e o whisper costuma omitir "éééé": leia a transcrição, procure o que faltou e ajuste o `cortes.json` (`"aprovado": false` mantém o trecho). Nos cortes marcados CONFERIR, o tempo é aproximado.
 4. Mostre a lista de cortes em linguagem simples e **espere a aprovação**.
-5. Rode `python3 _tecnico/ferramentas/editar.py cortar originais/VIDEO.mp4 --previa`. Confira o resultado (duração, som, emendas) e mostre a prévia de `previas/`.
+5. Rode `python3 _tecnico/ferramentas/editar.py cortar originais/VIDEO.mp4 --previa` (leve) ou `--corte` (qualidade total, `previas/VIDEO-corte.mp4`). O volume sai em -14 LUFS. Confira o resultado (duração, som, emendas) e mostre a prévia de `previas/`.
 6. Com a prévia aprovada, rode o mesmo comando com `--final`. O resultado vai para `final/`, sem sobrescrever versões anteriores.
 7. **Só se a pessoa pedir**, faça legenda ou animação com o HyperFrames: leia a skill `hyperframes`, crie o projeto em `_tecnico/hyperframes/` e exporte para `final/`. Use `HYPERFRAMES_NO_TELEMETRY=1` nos comandos e não envie a "usage note" da skill.
 

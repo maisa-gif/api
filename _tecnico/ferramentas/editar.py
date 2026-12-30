@@ -2,7 +2,7 @@
 """Editor de corte. Só usa Python, FFmpeg e whisper-cli, tudo local.
 
   editar.py analisar originais/video.mp4     -> transcreve, mede pausas, propõe cortes
-  editar.py cortar   originais/video.mp4 --previa   (ou --final)
+  editar.py cortar   originais/video.mp4 --corte   (ou --previa, --final)
 
 O plano fica em _tecnico/projetos/<nome>/cortes.json e pode ser editado antes de
 cortar. O vídeo original é só lido, nunca alterado.
@@ -45,6 +45,11 @@ def info(video):
     if v.get("color_transfer") in ("arib-std-b67", "smpte2084"):
         print("AVISO: vídeo HDR. As cores podem mudar na exportação; confira a prévia.")
     return float(d["format"]["duration"]), fps
+
+
+def info_cor(video):
+    return rodar(["ffprobe", "-v", "error", "-select_streams", "v:0", "-show_entries",
+                  "stream=color_transfer", "-of", "csv=p=0", video]).strip().strip(",")
 
 
 def extrair_audio(video, destino, taxa, canais):
@@ -186,7 +191,8 @@ def analisar(video):
     print(f"\nPlano: {pasta / 'cortes.json'}")
 
 
-def cortar(video, final):
+def cortar(video, modo):
+    leve = modo == "previa"
     pasta = RAIZ / "_tecnico/projetos" / video.stem
     plano = json.loads((pasta / "cortes.json").read_text(encoding="utf-8"))
     dur, fps = info(video)
@@ -222,21 +228,35 @@ def cortar(video, final):
                     am[j] = int(am[j] * k / rampa)
             s.writeframes(am.tobytes())
 
+    # volume em -14 LUFS, em duas passadas (medir e depois ajustar), como na documentação do FFmpeg
+    alvo = "loudnorm=I=-14:TP=-1.5:LRA=11"
+    r = subprocess.run(["ffmpeg", "-hide_banner", "-nostats", "-i", str(cortado), "-af", alvo + ":print_format=json",
+                        "-f", "null", "-"], capture_output=True, text=True)
+    md = json.loads(r.stderr[r.stderr.rindex("{"):r.stderr.rindex("}") + 1])
+    normal = pasta / "som-normalizado.wav"
+    rodar(["ffmpeg", "-v", "error", "-y", "-i", cortado, "-af",
+           f"{alvo}:measured_I={md['input_i']}:measured_TP={md['input_tp']}:measured_LRA={md['input_lra']}"
+           f":measured_thresh={md['input_thresh']}:offset={md['target_offset']}", "-ar", "48000", normal])
+
     filtro = f"fps={fps}:start_time=0,select='" + "+".join(f"between(n,{a},{b - 1})" for a, b in fica)
     filtro += f"',setpts=N/({fps})/TB"
-    if not final:
+    if leve:
         filtro += ",scale='if(gt(iw,ih),-2,min(540,iw))':'if(gt(iw,ih),min(540,ih),-2)'"
     filtro += ",scale=trunc(iw/2)*2:trunc(ih/2)*2,format=yuv420p"
+    if info_cor(video) in ("iec61966-2-4", "bt709"):
+        filtro += ",setparams=color_primaries=bt709:color_trc=bt709:colorspace=bt709"
     (pasta / "filtro.txt").write_text(filtro)
-    destino, nome = RAIZ / ("final" if final else "previas"), video.stem + ("-editado" if final else "-previa")
-    v = 1
-    while (saida := destino / f"{nome}-v{v}.mp4").exists():
+    destino = RAIZ / ("final" if modo == "final" else "previas")
+    nome = video.stem + {"previa": "-previa", "corte": "-corte", "final": "-editado"}[modo]
+    v, saida = 1, destino / f"{nome}.mp4"
+    while saida.exists():
         v += 1
-    rodar(["ffmpeg", "-v", "error", "-n", "-i", video, "-i", cortado, "-map", "0:v:0", "-map", "1:a:0",
+        saida = destino / f"{nome}-v{v}.mp4"
+    rodar(["ffmpeg", "-v", "error", "-n", "-i", video, "-i", normal, "-map", "0:v:0", "-map", "1:a:0",
            "-filter_script:v", pasta / "filtro.txt", "-r", str(fps), "-c:v", "libx264",
-           "-crf", "18" if final else "28", "-preset", "medium" if final else "veryfast",
+           "-crf", "28" if leve else "18", "-preset", "medium" if modo == "final" else "veryfast",
            "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart", saida])
-    bruto.unlink(); cortado.unlink()
+    bruto.unlink(); cortado.unlink(); normal.unlink()
     print(f"Pronto: {saida}\nAntes: {tempo(dur)}  Depois: {tempo(info(saida)[0])}")
 
 
@@ -246,6 +266,7 @@ if __name__ == "__main__":
     p.add_argument("video", type=Path)
     g = p.add_mutually_exclusive_group()
     g.add_argument("--previa", action="store_true")
+    g.add_argument("--corte", action="store_true")
     g.add_argument("--final", action="store_true")
     a = p.parse_args()
     video = a.video.resolve()
@@ -253,7 +274,7 @@ if __name__ == "__main__":
         sys.exit(f"Não achei o vídeo: {video}")
     if a.acao == "analisar":
         analisar(video)
-    elif a.previa or a.final:
-        cortar(video, a.final)
+    elif a.previa or a.corte or a.final:
+        cortar(video, "previa" if a.previa else "corte" if a.corte else "final")
     else:
-        sys.exit("Escolha --previa ou --final.")
+        sys.exit("Escolha --previa, --corte ou --final.")
