@@ -42,3 +42,15 @@ yarn-error.log*
 next-env.d.ts
 
 /src/generated/prisma
+
+# editor de vídeo: vídeos, prévias, transcrições e modelos nunca vão para o GitHub
+/originais/*
+/referencias/*
+/previas/*
+/final/*
+/_tecnico/*
+!/originais/.gitkeep
+!/referencias/.gitkeep
+!/previas/.gitkeep
+!/final/.gitkeep
+!/_tecnico/ferramentas/
