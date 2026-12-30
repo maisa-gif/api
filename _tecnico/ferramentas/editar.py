@@ -15,7 +15,7 @@ RAIZ = Path(__file__).resolve().parents[2]
 MODELO = RAIZ / "_tecnico/modelos/ggml-small.bin"
 ESTILO = RAIZ / "estilo/meu-estilo.md"
 JANELA = 0.01  # segundos por medida de volume
-HESITACAO = re.compile(r"^(é{2,}|e{3,}|ã+h*|a+h+n*|h[uã]+m*|hm+|u+h+m*)$")
+HESITACAO = re.compile(r"^(é{2,}|e{3,}|ã+h*|h[uã]+m*|hm+|u+h+m*)$")
 
 
 def rodar(cmd):
@@ -74,12 +74,13 @@ def medir_fala(wav):
                 blocos[-1][1] = t + JANELA
             else:
                 blocos.append([t, t + JANELA])
-    return blocos, limite
+    return blocos, limite, volumes
 
 
 def transcrever(wav, base):
-    rodar(["whisper-cli", "-m", MODELO, "-l", "pt", "-f", wav, "-ojf", "-of", base, "-np",
-           "--prompt", "Éééé, ãh, hum... então, é, eu, eu queria dizer que, ééé, tipo assim."])
+    if not Path(f"{base}.json").exists():  # apague o arquivo para transcrever de novo
+        rodar(["whisper-cli", "-m", MODELO, "-l", "pt", "-f", wav, "-ojf", "-of", base, "-np",
+               "--prompt", "Éééé, ãh, hum... então, é, eu, eu queria dizer que, ééé, tipo assim."])
     dados = json.loads(Path(f"{base}.json").read_bytes().decode("utf-8", "replace"))
     palavras = []
     for seg in dados["transcription"]:
@@ -111,10 +112,10 @@ def analisar(video):
     pausa_max, respiro = ler_estilo()
     pasta = RAIZ / "_tecnico/projetos" / video.stem
     pasta.mkdir(parents=True, exist_ok=True)
-    dur, _ = info(video)
+    dur, fps = info(video)
     wav = pasta / "fala.wav"
     extrair_audio(video, wav, 16000, 1)
-    blocos, limite = medir_fala(wav)
+    blocos, limite, volumes = medir_fala(wav)
     if not blocos:
         sys.exit("Não encontrei fala neste vídeo.")
     palavras, frases = transcrever(wav, pasta / "transcricao")
@@ -122,15 +123,28 @@ def analisar(video):
     # junta blocos separados por pausas curtas; o que sobra entre eles é pausa a cortar
     trechos = [blocos[0][:]]
     for a, b in blocos[1:]:
-        if a - trechos[-1][1] > pausa_max:
+        if a - trechos[-1][1] >= pausa_max - 0.001:
             trechos.append([a, b])
         else:
             trechos[-1][1] = b
     cortes, m = [], respiro / 2
+
+    def rabo(t, passo):
+        """Quanto o som ainda morre (fim baixinho de palavra) além da borda, até 60 ms."""
+        i, k = round(t / JANELA) + (0 if passo > 0 else -1), 0
+        while k < 6 and 0 <= i < len(volumes) and volumes[i] > limite - 7:
+            i, k = i + passo, k + 1
+        return k * JANELA
+
     if trechos[0][0] > pausa_max:
         cortes.append([0, trechos[0][0] - m, "pausa no começo"])
     for x, y in zip(trechos, trechos[1:]):
-        cortes.append([x[1] + m, y[0] - m, f"pausa de {y[0] - x[1]:.2f} s".replace(".", ",")])
+        # em quadros inteiros; o silêncio que sobra nunca passa da pausa máxima
+        qa = round((x[1] + rabo(x[1], 1) + m) * fps)
+        qb = round((y[0] - rabo(y[0], -1) - m) * fps)
+        while (y[0] - x[1]) - float((qb - qa) / fps) >= pausa_max - 0.01:
+            qb += 1
+        cortes.append([float(qa / fps), float(qb / fps), f"pausa de {y[0] - x[1]:.2f} s".replace(".", ",")])
     if dur - trechos[-1][1] > pausa_max:
         cortes.append([trechos[-1][1] + m, dur, "pausa no fim"])
 
@@ -160,7 +174,7 @@ def analisar(video):
              "trechos": [{"ini": round(a, 3), "fim": round(b, 3), "texto": t}
                          for (a, b), t in zip(trechos, textos)],
              "frases_whisper": frases,
-             "cortes": [{"ini": round(max(0, a), 3), "fim": round(min(dur, b), 3), "motivo": r, "aprovado": True}
+             "cortes": [{"ini": round(max(0, a), 4), "fim": round(min(dur, b), 4), "motivo": r, "aprovado": True}
                         for a, b, r in sorted(cortes)]}
     (pasta / "cortes.json").write_text(json.dumps(plano, ensure_ascii=False, indent=1), encoding="utf-8")
     print(f"Duração: {tempo(dur)}\n\nFALA:")
